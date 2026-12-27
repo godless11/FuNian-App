@@ -1,6 +1,6 @@
 <div align="center">
   <img src="ShanNian/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" width="112" alt="浮念 App 图标" />
-  <h1>浮念 · ShanNian</h1>
+  <h1>浮念 · FuNian</h1>
   <p><strong>把一闪而过的点子，轻轻放在这里。</strong><br/>不用想得完整，一个词也算数。</p>
   <p>
     <a href="https://github.com/godless11/shannian-idea/actions/workflows/build-ipa.yml"><img src="https://github.com/godless11/shannian-idea/actions/workflows/build-ipa.yml/badge.svg" alt="云端打包状态" /></a>
