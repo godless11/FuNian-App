@@ -1,0 +1,47 @@
+name: Build iPhone IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build device app (unsigned)
+        run: |
+          set -e
+          PROJ=$(find . -name "ShanNian.xcodeproj" -print | head -n 1)
+          echo "Project: $PROJ"
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme ShanNian \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package IPA
+        run: |
+          set -e
+          APP_PATH="DerivedData/Build/Products/Release-iphoneos/ShanNian.app"
+          test -d "$APP_PATH"
+          rm -rf Payload ShanNian-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          /usr/bin/zip -r -q ShanNian-unsigned.ipa Payload
+          ls -lh ShanNian-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShanNian-unsigned-ipa
+          path: ShanNian-unsigned.ipa
+          retention-days: 7
