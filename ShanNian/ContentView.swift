@@ -51,6 +51,9 @@ private struct IdeaSnapshot: Identifiable, Equatable {
     let tag: IdeaTag
     let createdAt: Date
     let isPinned: Bool
+    let stage: ActionStage
+    let outcomeNote: String
+    let outcomeUpdatedAt: Date?
 
     var id: UUID { token }
 
@@ -60,7 +63,16 @@ private struct IdeaSnapshot: Identifiable, Equatable {
         tag = idea.tag
         createdAt = idea.createdAt
         isPinned = idea.isPinned
+        stage = idea.stage
+        outcomeNote = idea.outcomeNote
+        outcomeUpdatedAt = idea.outcomeUpdatedAt
     }
+}
+
+private struct DayGroup: Identifiable {
+    let day: Date
+    let items: [Idea]
+    var id: Date { day }
 }
 
 struct ContentView: View {
@@ -71,6 +83,7 @@ struct ContentView: View {
     @State private var draft = ""
     @State private var selectedTag: IdeaTag = .spark
     @State private var filter: StreamFilter = .all
+    @State private var stageFilter: ActionStage?
     @State private var searchText = ""
     @State private var showSearch = false
     @State private var activeSheet: ActiveSheet?
@@ -81,16 +94,13 @@ struct ContentView: View {
 
     private let filters: [StreamFilter] = [.all, .pinned] + IdeaTag.allCases.map { .tag($0) }
 
-    private var sortedIdeas: [Idea] {
-        ideas.sorted { lhs, rhs in
-            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
-            return lhs.createdAt > rhs.createdAt
-        }
+    private var doneCount: Int {
+        ideas.filter { $0.stage == .done }.count
     }
 
-    private var visibleIdeas: [Idea] {
+    private var dayGroups: [DayGroup] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return sortedIdeas.filter { idea in
+        let filtered = ideas.filter { idea in
             let matchesFilter: Bool
             switch filter {
             case .all: matchesFilter = true
@@ -98,12 +108,29 @@ struct ContentView: View {
             case .tag(let tag): matchesFilter = idea.tag == tag
             }
             guard matchesFilter else { return false }
-            return query.isEmpty || idea.text.localizedCaseInsensitiveContains(query)
+
+            if let stageFilter, idea.stage != stageFilter {
+                return false
+            }
+
+            guard !query.isEmpty else { return true }
+            return idea.text.localizedCaseInsensitiveContains(query)
+                || idea.outcomeNote.localizedCaseInsensitiveContains(query)
         }
+
+        let grouped = Dictionary(grouping: filtered) { Idea.startOfDay($0.createdAt) }
+        return grouped.map { (day, items) in
+            let sorted = items.sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+                return lhs.createdAt > rhs.createdAt
+            }
+            return DayGroup(day: day, items: sorted)
+        }
+        .sorted { $0.day > $1.day }
     }
 
     private var isFilteredView: Bool {
-        filter != .all || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        filter != .all || stageFilter != nil || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var greeting: String {
@@ -124,6 +151,10 @@ struct ContentView: View {
 
                 if showSearch {
                     searchField
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                if let stageFilter {
+                    stageFilterBanner(stageFilter)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
@@ -169,6 +200,7 @@ struct ContentView: View {
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.85), trigger: hapticTrigger)
             .sensoryFeedback(.selection, trigger: filter)
             .sensoryFeedback(.selection, trigger: selectedTag)
+            .sensoryFeedback(.selection, trigger: stageFilter)
             .task(id: toastMessage) {
                 guard toastMessage != nil else { return }
                 try? await Task.sleep(for: .seconds(2.2))
@@ -224,7 +256,7 @@ struct ContentView: View {
     }
 
     private var introBlock: some View {
-        HStack(alignment: .bottom) {
+        HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(greeting)
                     .font(.system(.title3, design: .rounded, weight: .semibold))
@@ -234,13 +266,28 @@ struct ContentView: View {
                     .foregroundStyle(Theme.secondaryInk)
             }
             Spacer(minLength: 8)
-            Text("\(ideas.count) 颗")
-                .font(.system(.caption, design: .rounded, weight: .medium))
-                .foregroundStyle(Theme.secondaryInk)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Theme.field, in: Capsule())
-                .accessibilityLabel("共收集 \(ideas.count) 个点子")
+            VStack(alignment: .trailing, spacing: 6) {
+                Text("\(ideas.count) 颗")
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(Theme.secondaryInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Theme.field, in: Capsule())
+
+                if doneCount > 0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "leaf.fill")
+                            .font(.system(size: 10))
+                        Text("已落地 \(doneCount)")
+                            .font(.system(.caption2, design: .rounded, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.tagForeground(.life))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Theme.tagBackground(.life), in: Capsule())
+                    .accessibilityLabel("已有 \(doneCount) 个灵感落地")
+                }
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 14)
@@ -256,6 +303,34 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 20)
             }
+
+            Menu {
+                Button {
+                    stageFilter = nil
+                } label: {
+                    Text(stageFilter == nil ? "全部行动阶段 ✓" : "全部行动阶段")
+                }
+                Divider()
+                ForEach(ActionStage.allCases) { stage in
+                    Button {
+                        stageFilter = stage
+                    } label: {
+                        Label(
+                            stageFilter == stage ? "\(stage.title) ✓" : stage.title,
+                            systemImage: stage.symbol
+                        )
+                    }
+                }
+            } label: {
+                Image(systemName: stageFilter == nil ? "flag" : "flag.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(stageFilter != nil ? Theme.accentInk : Theme.secondaryInk)
+                    .frame(width: 44, height: 44)
+                    .background(stageFilter != nil ? Theme.accentSoft : Theme.field, in: Circle())
+            }
+            .menuIndicator(.hidden)
+            .accessibilityLabel("按行动阶段筛选")
+            .accessibilityValue(stageFilter?.title ?? "全部阶段")
 
             Button {
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -306,7 +381,7 @@ struct ContentView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.secondaryInk)
-            TextField("找找之前的点子", text: $searchText)
+            TextField("找找之前的点子或行动反馈", text: $searchText)
                 .font(.system(.subheadline, design: .rounded))
                 .foregroundStyle(Theme.ink)
                 .autocorrectionDisabled()
@@ -318,9 +393,36 @@ struct ContentView: View {
         .padding(.bottom, 8)
     }
 
+    private func stageFilterBanner(_ stage: ActionStage) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: stage.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.stageForeground(stage))
+            Text("只看「\(stage.title)」的点子")
+                .font(.system(.footnote, design: .rounded, weight: .medium))
+                .foregroundStyle(Theme.ink)
+            Spacer()
+            Button {
+                stageFilter = nil
+            } label: {
+                Text("取消")
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .foregroundStyle(Theme.accentInk)
+                    .frame(minWidth: 44, minHeight: 32)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .background(Theme.card, in: Capsule())
+        .overlay { Capsule().strokeBorder(Theme.hairline, lineWidth: 1) }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+    }
+
     @ViewBuilder
     private var streamContent: some View {
-        if visibleIdeas.isEmpty {
+        if dayGroups.isEmpty {
             ScrollView {
                 EmptyStreamView(isFiltered: isFilteredView || !ideas.isEmpty) { seed in
                     draft = seed
@@ -331,47 +433,13 @@ struct ContentView: View {
             .scrollDismissesKeyboard(.interactively)
         } else {
             List {
-                ForEach(visibleIdeas) { idea in
-                    Button {
-                        activeSheet = .editor(EditorTarget(idea: idea))
-                    } label: {
-                        IdeaRow(idea: idea)
-                    }
-                    .buttonStyle(CardPressStyle())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button {
-                            togglePin(idea)
-                        } label: {
-                            Label(idea.isPinned ? "取消珍藏" : "珍藏", systemImage: idea.isPinned ? "star.slash" : "star.fill")
+                ForEach(dayGroups) { group in
+                    Section {
+                        ForEach(group.items) { idea in
+                            cardButton(for: idea)
                         }
-                        .tint(Theme.accent)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            deleteIdea(idea)
-                        } label: {
-                            Label("放下", systemImage: "trash")
-                        }
-                        Button {
-                            copyIdea(idea)
-                        } label: {
-                            Label("复制", systemImage: "doc.on.doc")
-                        }
-                        .tint(Color(hex: "6E93B8"))
-                    }
-                    .contextMenu {
-                        Button { togglePin(idea) } label: {
-                            Label(idea.isPinned ? "取消珍藏" : "珍藏", systemImage: idea.isPinned ? "star.slash" : "star")
-                        }
-                        Button { copyIdea(idea) } label: {
-                            Label("复制文字", systemImage: "doc.on.doc")
-                        }
-                        Button(role: .destructive) { deleteIdea(idea) } label: {
-                            Label("放下这个点子", systemImage: "trash")
-                        }
+                    } header: {
+                        DayGroupHeader(date: group.day, count: group.items.count)
                     }
                 }
             }
@@ -379,6 +447,59 @@ struct ContentView: View {
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.top, 4, for: .scrollContent)
+        }
+    }
+
+    private func cardButton(for idea: Idea) -> some View {
+        Button {
+            activeSheet = .editor(EditorTarget(idea: idea))
+        } label: {
+            IdeaRow(idea: idea)
+        }
+        .buttonStyle(CardPressStyle())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                togglePin(idea)
+            } label: {
+                Label(idea.isPinned ? "取消珍藏" : "珍藏", systemImage: idea.isPinned ? "star.slash" : "star.fill")
+            }
+            .tint(Theme.accent)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                deleteIdea(idea)
+            } label: {
+                Label("放下", systemImage: "trash")
+            }
+            Button {
+                copyIdea(idea)
+            } label: {
+                Label("复制", systemImage: "doc.on.doc")
+            }
+            .tint(Color(hex: "6E93B8"))
+        }
+        .contextMenu {
+            Menu("标记行动阶段") {
+                ForEach(ActionStage.allCases) { stage in
+                    Button {
+                        quickSetStage(stage, for: idea)
+                    } label: {
+                        Label(stage.title, systemImage: stage.symbol)
+                    }
+                }
+            }
+            Button { togglePin(idea) } label: {
+                Label(idea.isPinned ? "取消珍藏" : "珍藏", systemImage: idea.isPinned ? "star.slash" : "star")
+            }
+            Button { copyIdea(idea) } label: {
+                Label("复制文字", systemImage: "doc.on.doc")
+            }
+            Button(role: .destructive) { deleteIdea(idea) } label: {
+                Label("放下这个点子", systemImage: "trash")
+            }
         }
     }
 
@@ -445,6 +566,19 @@ struct ContentView: View {
         }
     }
 
+    private func quickSetStage(_ stage: ActionStage, for idea: Idea) {
+        guard idea.stage != stage else { return }
+        idea.stage = stage
+        idea.outcomeUpdatedAt = (stage == .notStarted && idea.outcomeNote.isEmpty) ? nil : Date()
+        do {
+            try modelContext.save()
+            toastMessage = "已标记为「\(stage.title)」"
+            hapticTrigger += 1
+        } catch {
+            toastMessage = "标记没保存上，请再试一次"
+        }
+    }
+
     private func copyIdea(_ idea: Idea) {
         UIPasteboard.general.string = idea.text
         toastMessage = "已复制到剪贴板"
@@ -474,7 +608,10 @@ struct ContentView: View {
             text: snapshot.text,
             tag: snapshot.tag,
             createdAt: snapshot.createdAt,
-            isPinned: snapshot.isPinned
+            isPinned: snapshot.isPinned,
+            stage: snapshot.stage,
+            outcomeNote: snapshot.outcomeNote,
+            outcomeUpdatedAt: snapshot.outcomeUpdatedAt
         )
         modelContext.insert(restored)
         do {
@@ -495,15 +632,34 @@ private func makePreviewContainer(withSamples: Bool) -> ModelContainer {
     let container = try! ModelContainer(for: Idea.self, configurations: configuration)
     if withSamples {
         let context = ModelContext(container)
-        context.insert(Idea(text: "把阳台角落改成一个小小的读书角，只放一盏暖灯和一盆薄荷。", tag: .life, createdAt: Date().addingTimeInterval(-180)))
-        context.insert(Idea(text: "做一款打开就能发呆三分钟的小组件，不用打卡，也不用统计。", tag: .spark, createdAt: Date().addingTimeInterval(-1500), isPinned: true))
-        context.insert(Idea(text: "下周汇报试试用讲故事的方式开场，先讲那个卡住我们的瞬间。", tag: .work, createdAt: Date().addingTimeInterval(-7200)))
+        context.insert(Idea(
+            text: "把阳台角落改成一个小小的读书角，只放一盏暖灯和一盆薄荷。",
+            tag: .life,
+            createdAt: Date().addingTimeInterval(-180)
+        ))
+        context.insert(Idea(
+            text: "做一款打开就能发呆三分钟的小组件，不用打卡，也不用统计。",
+            tag: .spark,
+            createdAt: Date().addingTimeInterval(-1500),
+            isPinned: true,
+            stage: .inProgress,
+            outcomeNote: "先在纸上画了两版草图，今晚准备把第一版界面搭出来。",
+            outcomeUpdatedAt: Date().addingTimeInterval(-300)
+        ))
+        context.insert(Idea(
+            text: "下周汇报试试用讲故事的方式开场，先讲那个卡住我们的瞬间。",
+            tag: .work,
+            createdAt: Date().addingTimeInterval(-90_000),
+            stage: .done,
+            outcomeNote: "试讲时用了那个开场，大家听得很专注，会后当场敲定了试点方向。",
+            outcomeUpdatedAt: Date().addingTimeInterval(-3600)
+        ))
         try? context.save()
     }
     return container
 }
 
-#Preview("闪念溪流") {
+#Preview("按日分组与行动反馈") {
     ContentView()
         .modelContainer(makePreviewContainer(withSamples: true))
 }

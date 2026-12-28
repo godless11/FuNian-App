@@ -69,6 +69,24 @@ enum Theme {
         case .drift: return Color(hex: "B5A0DC")
         }
     }
+
+    static func stageForeground(_ stage: ActionStage) -> Color {
+        switch stage {
+        case .notStarted: return Color.adaptive(light: "7B766C", dark: "B0ABA0")
+        case .inProgress: return tagForeground(.spark)
+        case .done: return tagForeground(.life)
+        case .shelved: return tagForeground(.drift)
+        }
+    }
+
+    static func stageBackground(_ stage: ActionStage) -> Color {
+        switch stage {
+        case .notStarted: return field
+        case .inProgress: return tagBackground(.spark)
+        case .done: return tagBackground(.life)
+        case .shelved: return tagBackground(.drift)
+        }
+    }
 }
 
 struct CardPressStyle: ButtonStyle {
