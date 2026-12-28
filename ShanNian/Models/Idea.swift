@@ -41,19 +41,28 @@ final class Idea {
     var tagRaw: String
     var createdAt: Date
     var isPinned: Bool
+    var stageRaw: String = ActionStage.notStarted.rawValue
+    var outcomeNote: String = ""
+    var outcomeUpdatedAt: Date? = nil
 
     init(
         uuid: UUID = UUID(),
         text: String,
         tag: IdeaTag = .spark,
         createdAt: Date = Date(),
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        stage: ActionStage = .notStarted,
+        outcomeNote: String = "",
+        outcomeUpdatedAt: Date? = nil
     ) {
         self.uuid = uuid
         self.text = text
         self.tagRaw = tag.rawValue
         self.createdAt = createdAt
         self.isPinned = isPinned
+        self.stageRaw = stage.rawValue
+        self.outcomeNote = outcomeNote
+        self.outcomeUpdatedAt = outcomeUpdatedAt
     }
 
     var tag: IdeaTag {
@@ -61,35 +70,97 @@ final class Idea {
         set { tagRaw = newValue.rawValue }
     }
 
-    var timeLabel: String {
-        let now = Date()
-        let interval = max(0, now.timeIntervalSince(createdAt))
-        if interval < 60 { return "刚刚" }
-
-        let calendar = Calendar.current
-        if calendar.isDateInToday(createdAt) {
-            if interval < 3600 {
-                return "\(max(1, Int(interval / 60))) 分钟前"
-            }
-            return Self.timeOnly.string(from: createdAt)
-        }
-        if calendar.isDateInYesterday(createdAt) {
-            return "昨天 " + Self.timeOnly.string(from: createdAt)
-        }
-        let sameYear = calendar.component(.year, from: createdAt) == calendar.component(.year, from: now)
-        return Self.dayFormatter(sameYear: sameYear).string(from: createdAt)
+    var stage: ActionStage {
+        get { ActionStage(rawValue: stageRaw) ?? .notStarted }
+        set { stageRaw = newValue.rawValue }
     }
 
-    private static let timeOnly: DateFormatter = {
+    var cardDateTimeLabel: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(createdAt) {
+            return "今天 " + Self.hourMinute.string(from: createdAt)
+        }
+        if calendar.isDateInYesterday(createdAt) {
+            return "昨天 " + Self.hourMinute.string(from: createdAt)
+        }
+        let sameYear = calendar.component(.year, from: createdAt) == calendar.component(.year, from: Date())
+        return Self.dateTimeFormatter(sameYear: sameYear).string(from: createdAt)
+    }
+
+    var fullCreatedLabel: String {
+        Self.fullFormatter.string(from: createdAt)
+    }
+
+    static func startOfDay(_ date: Date) -> Date {
+        Calendar.current.startOfDay(for: date)
+    }
+
+    static func dayMainTitle(for date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "今天" }
+        if calendar.isDateInYesterday(date) { return "昨天" }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+        return Self.dayTitleFormatter(sameYear: sameYear).string(from: date)
+    }
+
+    static func dayWeekdayLabel(for date: Date) -> String {
+        let calendar = Calendar.current
+        let weekday = Self.weekday.string(from: date)
+        if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) {
+            return Self.shortMonthDay.string(from: date) + " · " + weekday
+        }
+        return weekday
+    }
+
+    static func shortDateTime(_ date: Date) -> String {
+        Self.shortDateTimeFormatter.string(from: date)
+    }
+
+    private static let hourMinute: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
 
-    private static func dayFormatter(sameYear: Bool) -> DateFormatter {
+    private static let shortMonthDay: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = sameYear ? "M月d日" : "yyyy/M/d"
+        formatter.dateFormat = "M月d日"
+        return formatter
+    }()
+
+    private static let weekday: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "EEEE"
+        return formatter
+    }()
+
+    private static let shortDateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M/d HH:mm"
+        return formatter
+    }()
+
+    private static let fullFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日 HH:mm"
+        return formatter
+    }()
+
+    private static func dateTimeFormatter(sameYear: Bool) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = sameYear ? "M月d日 HH:mm" : "yyyy/M/d HH:mm"
+        return formatter
+    }
+
+    private static func dayTitleFormatter(sameYear: Bool) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = sameYear ? "M月d日" : "yyyy年M月d日"
         return formatter
     }
 }
