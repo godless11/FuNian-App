@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private enum StreamFilter: Equatable, Identifiable {
     case all
@@ -235,6 +236,8 @@ struct ContentView: View {
                 .foregroundStyle(Theme.ink)
 
             Spacer()
+
+            IdeaExportButton(ideas: ideas)
 
             Button {
                 activeSheet = .breathe
@@ -668,4 +671,95 @@ private func makePreviewContainer(withSamples: Bool) -> ModelContainer {
     ContentView()
         .preferredColorScheme(.dark)
         .modelContainer(makePreviewContainer(withSamples: false))
+}
+
+// Local export only. No changes to the SwiftData model or its identifiers.
+private struct IdeaExportRow: Encodable {
+    let uuid: UUID
+    let text: String
+    let tagRaw: String
+    let createdAt: Date
+    let isPinned: Bool
+    let stageRaw: String
+    let outcomeNote: String
+    let outcomeUpdatedAt: Date?
+}
+
+private struct IdeaJSONDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        data = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private struct IdeaExportButton: View {
+    let ideas: [Idea]
+    @State private var document: IdeaJSONDocument?
+    @State private var saving = false
+    @State private var errorMessage: String?
+    @State private var showError = false
+
+    var body: some View {
+        Button(action: prepareExport) {
+            Image(systemName: "square.and.arrow.up")
+                .foregroundStyle(Theme.accentInk)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(ideas.isEmpty || saving)
+        .opacity(ideas.isEmpty ? 0.4 : 1)
+        .accessibilityLabel("导出全部 \(ideas.count) 条浮念为 JSON")
+        .accessibilityIdentifier("exportIdeasButton")
+        .fileExporter(isPresented: $saving, document: document,
+                      contentType: .json, defaultFilename: "funian") { result in
+            if case .failure(let error) = result,
+               (error as? CocoaError)?.code != .userCancelled {
+                errorMessage = error.localizedDescription
+                showError = true
+            }
+        }
+        .onChange(of: saving) { _, active in
+            if !active { document = nil }
+        }
+        .alert("无法导出浮念", isPresented: $showError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func prepareExport() {
+        guard !ideas.isEmpty else { return }
+        do {
+            let rows = ideas.map {
+                IdeaExportRow(uuid: $0.uuid, text: $0.text, tagRaw: $0.tagRaw,
+                              createdAt: $0.createdAt, isPinned: $0.isPinned,
+                              stageRaw: $0.stageRaw, outcomeNote: $0.outcomeNote,
+                              outcomeUpdatedAt: $0.outcomeUpdatedAt)
+            }.sorted { $0.uuid.uuidString < $1.uuid.uuidString }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            encoder.dateEncodingStrategy = .custom { date, encoder in
+                var value = encoder.singleValueContainer()
+                try value.encode(date.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            }
+            document = IdeaJSONDocument(data: try encoder.encode(rows))
+            saving = true
+        } catch {
+            errorMessage = error.localizedDescription
+            showError = true
+        }
+    }
 }
