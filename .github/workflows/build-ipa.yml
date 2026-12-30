@@ -2,6 +2,9 @@ name: Build iPhone IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['feature/funian-json-export']
+    paths: ['.github/workflows/build-ipa.yml']
 
 jobs:
   build:
